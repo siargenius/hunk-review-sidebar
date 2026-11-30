@@ -48,18 +48,23 @@ export default function (hunk: HunkExtensionAPI) {
     { id: "toggleHunk", title: "Toggle hunk reviewed", key: "x" },
     (ctx) => {
       const { file, hunkIndex } = ctx.selection;
-      const hunk0 = file?.hunks?.find(
-        (candidate) => candidate.index === hunkIndex,
-      );
-      if (!file || !hunk0) {
+      const result = file ? store.toggleSelection(file, hunkIndex) : null;
+      if (!file || !result) {
         ctx.notify("No hunk selected", "warning");
         return;
       }
-      const reviewed = store.toggleHunk(file.path, hunk0);
       ctx.highlights.refresh(HIGHLIGHTER_ID, { fileId: file.id });
+      if (result.target === "file") {
+        ctx.notify(
+          result.reviewed
+            ? `File reviewed: ${file.path}`
+            : `File unreviewed: ${file.path}`,
+        );
+        return;
+      }
       const progress = store.fileProgress(file);
       ctx.notify(
-        `${reviewed ? "Hunk reviewed" : "Hunk unreviewed"} (${progress.reviewed}/${progress.total} in ${file.path})`,
+        `${result.reviewed ? "Hunk reviewed" : "Hunk unreviewed"} (${progress.reviewed}/${progress.total} in ${file.path})`,
       );
     },
   );
@@ -100,12 +105,14 @@ export default function (hunk: HunkExtensionAPI) {
         },
         direction,
         store.isHunkReviewed,
+        store.isFileFullyReviewed,
       );
       if (!target) {
         ctx.notify("All hunks reviewed 🎉");
         return;
       }
-      ctx.navigation.selectHunk(target.fileId, target.hunkIndex);
+      if (target.hunkIndex === null) ctx.navigation.selectFile(target.fileId);
+      else ctx.navigation.selectHunk(target.fileId, target.hunkIndex);
     };
 
   command(

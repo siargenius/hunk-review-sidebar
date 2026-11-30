@@ -14,7 +14,8 @@
     "typecheck": "tsc --noEmit",
     "test": "node --test \"test/*.test.ts\"",
     "test:integration": "node scripts/smoke.mjs",
-    "test:rename": "node scripts/rename-smoke.mjs"
+    "test:rename": "node scripts/rename-smoke.mjs",
+    "test:hunkless": "node scripts/hunkless-smoke.mjs"
   },
   "devDependencies": {
     "@opentui/core": "*",
