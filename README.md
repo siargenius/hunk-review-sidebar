@@ -11,7 +11,8 @@ This fork is maintained separately from the original extension.
 ## Use
 
 - `x` marks the selected hunk. `X` marks its file.
-- `<` and `>` jump between unreviewed hunks.
+- On a file without text hunks (binary, mode-only, empty), `x` marks the file.
+- `<` and `>` jump between unreviewed hunks and unreviewed files without text hunks.
 - `s` toggles the combined pane through Hunk's normal files-pane command.
 - Click a file or hunk to jump to it.
 - Click a thread row to reveal its source line. Notes without a range select their file.

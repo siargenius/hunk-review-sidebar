@@ -116,15 +116,72 @@ test("everything reviewed returns null", () => {
   );
 });
 
-test("no hunks at all returns null", () => {
+test("no files at all returns null", () => {
+  assert.equal(
+    findUnreviewedHunk([], { fileId: null, hunkIndex: null }, 1, nobody),
+    null,
+  );
+});
+
+// Binary, mode-only, and empty files have no hunks: the file itself is the stop.
+const withHunkless = [file("a.ts", 1), file("logo.png", 0), file("b.ts", 1)];
+
+test("next visits an unreviewed hunk-less file as a file target", () => {
+  const target = findUnreviewedHunk(
+    withHunkless,
+    { fileId: "id-a.ts", hunkIndex: 0 },
+    1,
+    nobody,
+    () => false,
+  );
+  assert.deepEqual(target, { fileId: "id-logo.png", hunkIndex: null });
+});
+
+test("next continues past a selected hunk-less file", () => {
+  const target = findUnreviewedHunk(
+    withHunkless,
+    { fileId: "id-logo.png", hunkIndex: null },
+    1,
+    nobody,
+    () => false,
+  );
+  assert.deepEqual(target, { fileId: "id-b.ts", hunkIndex: 0 });
+});
+
+test("previous reaches a hunk-less file when every hunk is reviewed", () => {
+  const isReviewed = reviewedSet(["a.ts#0", "b.ts#0"]);
+  const target = findUnreviewedHunk(
+    withHunkless,
+    { fileId: "id-b.ts", hunkIndex: 0 },
+    -1,
+    isReviewed,
+    () => false,
+  );
+  assert.deepEqual(target, { fileId: "id-logo.png", hunkIndex: null });
+});
+
+test("reviewed hunk-less files are skipped, and all reviewed returns null", () => {
+  const isReviewed = reviewedSet(["a.ts#0", "b.ts#0"]);
+  const fileReviewed = (f: ExtensionDiffFile) => f.path === "logo.png";
   assert.equal(
     findUnreviewedHunk(
-      [file("empty.ts", 0)],
-      { fileId: null, hunkIndex: null },
+      withHunkless,
+      { fileId: "id-a.ts", hunkIndex: 0 },
       1,
-      nobody,
+      isReviewed,
+      fileReviewed,
     ),
     null,
+  );
+  assert.deepEqual(
+    findUnreviewedHunk(
+      withHunkless,
+      { fileId: "id-a.ts", hunkIndex: 0 },
+      1,
+      nobody,
+      fileReviewed,
+    ),
+    { fileId: "id-b.ts", hunkIndex: 0 },
   );
 });
 

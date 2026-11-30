@@ -183,6 +183,22 @@ export function toggleFile(file: ExtensionDiffFile): boolean {
  return !fullyReviewed;
 }
 
+/**
+ * Toggle what `x` points at: the selected hunk, or the whole file when it has
+ * no hunks to select (binary, mode-only, empty). Returns null when a file
+ * with hunks has no matching hunk selected.
+ */
+export function toggleSelection(
+ file: ExtensionDiffFile,
+ hunkIndex: number | null,
+): { target: "hunk" | "file"; reviewed: boolean } | null {
+ const hunks = hunksFor(file);
+ if (hunks.length === 0) return { target: "file", reviewed: toggleFile(file) };
+ const selected = hunks.find((candidate) => candidate.index === hunkIndex);
+ if (!selected) return null;
+ return { target: "hunk", reviewed: toggleHunk(file.path, selected) };
+}
+
 export function resetReviewed(): void {
  if (state.reviewed.size === 0) return;
  setState({ ...state, reviewed: new Set<string>() });

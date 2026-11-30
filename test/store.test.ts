@@ -15,6 +15,7 @@ import {
   subscribe,
   toggleFile,
   toggleHunk,
+  toggleSelection,
   totalProgress,
 } from "../src/store.ts";
 
@@ -191,4 +192,42 @@ test("binary and skipped changes remain manual, including changed renames withou
     const f = { ...file("binary.dat", []), changeType };
     assert.equal(isFileFullyReviewed(f), false);
   }
+});
+
+test("toggleSelection marks the selected hunk of a text file", () => {
+  const f = file("a.ts", [hunk(0), hunk(1)]);
+  assert.deepEqual(toggleSelection(f, 1), { target: "hunk", reviewed: true });
+  assert.equal(getState().reviewed.has(hunkKey("a.ts", hunk(1))), true);
+  assert.equal(getState().reviewed.size, 1);
+  assert.deepEqual(toggleSelection(f, 1), { target: "hunk", reviewed: false });
+  assert.equal(toggleSelection(f, null), null);
+  assert.equal(toggleSelection(f, 5), null);
+});
+
+test("toggleSelection marks a hunk-less file as a whole", () => {
+  for (const changeType of ["change", "new", "deleted"] as const) {
+    resetReviewed();
+    const f = { ...file("blob.bin", []), changeType };
+    noteFiles([f]);
+    assert.deepEqual(toggleSelection(f, null), { target: "file", reviewed: true });
+    assert.equal(isFileFullyReviewed(f), true);
+    assert.equal(isPathFullyReviewed(f.path), true);
+    assert.deepEqual(totalProgress([f]), { reviewed: 1, total: 1 });
+    assert.deepEqual(toggleSelection(f, null), { target: "file", reviewed: false });
+    assert.equal(isFileFullyReviewed(f), false);
+  }
+});
+
+test("toggleSelection uses noted hunks when the selection carries none", () => {
+  const noted = file("a.ts", [hunk(0)]);
+  noteFiles([noted]);
+  const { hunks: _hunks, ...bare } = noted;
+  assert.deepEqual(toggleSelection(bare, 0), { target: "hunk", reviewed: true });
+  assert.equal(getState().reviewed.has(fileKey("a.ts")), false);
+});
+
+test("toggleSelection keeps a pure rename reviewed", () => {
+  const renamed = { ...file("moved.py", []), changeType: "rename-pure" as const };
+  assert.deepEqual(toggleSelection(renamed, null), { target: "file", reviewed: true });
+  assert.equal(isFileFullyReviewed(renamed), true);
 });
