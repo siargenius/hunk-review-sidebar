@@ -83,3 +83,32 @@ test("a changeset reset keeps links even when a reply is unresolved", () => {
     { id: "r", thread: "a", startsQuestion: false },
   ]);
 });
+
+test("a reset excludes broken chains until their roots are known", () => {
+  const history = createProgressNotes();
+  history.created(note("old", "Reply", "agent"));
+  history.link("agent", "missing");
+  history.link("a", "b");
+  history.link("b", "a");
+  history.link("child", "a");
+  assert.equal(history.snapshot(), undefined);
+
+  history.reset();
+  history.created(note("q", "?Why"));
+  assert.deepEqual(history.snapshot(), {
+    notes: [{ id: "q", thread: "q", startsQuestion: true }],
+    parents: [{ id: "q", parent: null }],
+  });
+
+  history.created(note("r", "Reply", "old"));
+  assert.equal(history.snapshot(), undefined);
+  history.link("missing");
+  assert.deepEqual(history.snapshot()?.parents, [
+    { id: "old", parent: "agent" },
+    { id: "agent", parent: "missing" },
+    { id: "q", parent: null },
+    { id: "r", parent: "old" },
+    { id: "missing", parent: null },
+  ]);
+  assert.equal(history.snapshot()?.notes[1].thread, "missing");
+});

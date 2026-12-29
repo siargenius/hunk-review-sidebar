@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { withTerminal } from './bridge-smoke.mjs';
 
-await withTerminal(async ({ root, cwd, run, cli, start, term, screen, sidebar, until }) => {
+async function checkSidebar({ root, cwd, run, cli, start, bridge, term, screen, sidebar, until }) {
   run('git', ['init', '-q']);
   writeFileSync(join(cwd, 'hello.txt'), 'before\n');
   run('git', ['add', '.']);
@@ -14,6 +14,7 @@ await withTerminal(async ({ root, cwd, run, cli, start, term, screen, sidebar, u
     { summary: 'SIDECAR_NOTE', rationale: 'Details stay visible in the combined pane.', newRange: [1, 1] },
   ] }] }));
   const child = start(['diff', '--sidebar', '--agent-notes', '--agent-context', join(root, 'notes.json')]);
+  await until(() => bridge()?.version === 2, 'extension config enables the bridge');
   await until(() => sidebar().includes('1 note · Agent') && sidebar().includes('0/1 reviewed'), 'initial combined pane');
   assert.equal(screen().split('Hide reviewed files').length - 1, 1);
   assert.ok(!sidebar().includes('SIDECAR_NOTE') && !sidebar().includes('USER_NOTE'), 'note bodies stay out of the sidebar');
@@ -33,6 +34,7 @@ await withTerminal(async ({ root, cwd, run, cli, start, term, screen, sidebar, u
 
   child.write('x');
   await until(() => sidebar().includes('1/1 reviewed'), 'marking keeps the combined pane');
+  assert.equal(bridge().all_reviewed, true);
   child.write('s');
   await until(() => !screen().includes('Hide reviewed files'), 's closes the replacement');
   child.write('s');
@@ -93,4 +95,7 @@ await withTerminal(async ({ root, cwd, run, cli, start, term, screen, sidebar, u
   assert.equal(screen().split('Hide reviewed files').length - 1, 1);
   assert.ok(!/failed rendering|failed to load|Extension .*failed/.test(screen()));
   console.log('PASS: initial notes, marking, single pane, s toggle, reload, live notes/removal, saved user notes, section controls, filtering, clearing marks, narrow terminal');
-});
+}
+
+await withTerminal(checkSidebar);
+await withTerminal(checkSidebar, { managed: true });

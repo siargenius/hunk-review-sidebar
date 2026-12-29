@@ -21,16 +21,25 @@ export function createProgressNotes(): ProgressNotes {
     if (!parents.has(id)) parents.set(id, parentId ?? null);
   }
 
-  function threadRoot(id: string): string | undefined {
-    const visited = new Set<string>();
-    while (!visited.has(id)) {
-      visited.add(id);
-      const parent = parents.get(id);
-      if (parent === null) return id;
-      if (parent === undefined) return undefined;
-      id = parent;
+  function resolveRoots() {
+    const roots = new Map<string, string | undefined>();
+    for (const id of parents.keys()) {
+      const chain = new Set<string>();
+      let current = id;
+      while (!roots.has(current) && !chain.has(current)) {
+        chain.add(current);
+        const parent = parents.get(current);
+        if (parent === null) {
+          roots.set(current, current);
+          break;
+        }
+        if (parent === undefined) break;
+        current = parent;
+      }
+      const root = roots.get(current);
+      for (const member of chain) roots.set(member, root);
     }
-    return undefined;
+    return roots;
   }
 
   return {
@@ -44,16 +53,18 @@ export function createProgressNotes(): ProgressNotes {
       userNotes.clear();
     },
     snapshot() {
+      const roots = resolveRoots();
       const notes: RecordOfNote[] = [];
       for (const [id, startsQuestion] of userNotes) {
-        const thread = threadRoot(id);
+        const thread = roots.get(id);
         if (thread === undefined) return undefined;
         notes.push({ id, thread, startsQuestion });
       }
-      return {
-        notes,
-        parents: Array.from(parents, ([id, parent]) => ({ id, parent })),
-      };
+      const links: ProgressSnapshot["parents"] = [];
+      for (const [id, parent] of parents) {
+        if (roots.get(id) !== undefined) links.push({ id, parent });
+      }
+      return { notes, parents: links };
     },
   };
 }

@@ -240,6 +240,39 @@ test("an unresolved parent blocks completion", (t) => {
   assert.equal(read().all_reviewed, true);
 });
 
+test("failed removal invalidates completion until the missing parent arrives", (t) => {
+  t.mock.timers.enable({ apis: ["setInterval"] });
+  const { register, read, output } = setup(t);
+  const bus = register();
+  bus.load();
+  bus.save(note("q", "?why"));
+  store.toggleFile(file());
+  const completed = read();
+  assert.equal(completed.all_reviewed, true);
+
+  const remove = t.mock.method(fs, "rmSync", () => { throw new Error("blocked"); });
+  const rename = t.mock.method(fs, "renameSync");
+  bus.save(note("r", "reply", "a"));
+  assert.equal(rename.mock.callCount(), 1);
+  assert.equal(rename.mock.calls[0].arguments[1], output);
+  assert.equal(fs.statSync(output).mode & 0o777, 0o600);
+  assert.equal(read(), null);
+  t.mock.timers.tick(15000);
+  assert.equal(read(), null);
+
+  bus.change(note("a", "answer", "q"));
+  assert.equal(read().identity, completed.identity);
+  assert.equal(read().all_reviewed, true);
+  assert.deepEqual(read().notes, [
+    { id: "q", thread: "q", startsQuestion: true },
+    { id: "r", thread: "q", startsQuestion: false },
+  ]);
+  remove.mock.restore();
+  bus.shutdown();
+  t.mock.timers.tick(15000);
+  assert.equal(fs.existsSync(output), false);
+});
+
 test("a new registry in the same process keeps the history", async (t) => {
   for (const shutdownFirst of [true, false]) {
     await t.test(shutdownFirst ? "old shutdown first" : "new startup first", async (t) => {

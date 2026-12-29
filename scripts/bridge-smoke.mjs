@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { execFileSync, spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
@@ -20,8 +20,9 @@ async function freePort() {
   return String(port);
 }
 
-export async function withTerminal(test) {
+export async function withTerminal(test, { managed = false } = {}) {
   const hunkBin = process.env.HUNK_BIN || '/opt/homebrew/bin/hunk';
+  const extensionId = managed ? 'hunk-review-sidebar' : 'mark-as-reviewed';
   const port = await freePort();
   const root = mkdtempSync(join(tmpdir(), 'hunk sidebar '));
   const cwd = join(root, 'repo');
@@ -60,7 +61,8 @@ export async function withTerminal(test) {
   }
 
   function start(args) {
-    child = pty.spawn(hunkBin, [...args, '--extension', resolve('mark-as-reviewed.tsx')], {
+    const extension = managed ? [] : ['--extension', resolve('mark-as-reviewed.tsx')];
+    child = pty.spawn(hunkBin, [...args, ...extension], {
       cwd, env, cols: term.cols, rows: term.rows,
     });
     child.onData(data => term.write(data));
@@ -81,8 +83,15 @@ export async function withTerminal(test) {
     for (const dir of [cwd, home, config, env.XDG_STATE_HOME, env.XDG_RUNTIME_DIR, env.XDG_CACHE_HOME]) {
       mkdirSync(dir, { recursive: true, mode: 0o700 });
     }
+    if (managed) {
+      const installed = join(config, 'extensions', 'installed', extensionId);
+      mkdirSync(installed, { recursive: true, mode: 0o700 });
+      for (const path of ['package.json', 'mark-as-reviewed.tsx', 'src']) {
+        cpSync(resolve(path), join(installed, path), { recursive: true });
+      }
+    }
     writeFileSync(join(config, 'config.toml'),
-      'theme = "gruvbox-dark-hard"\n[extension.mark-as-reviewed]\nprogressBridge = true\n');
+      `theme = "gruvbox-dark-hard"\n[extension.${extensionId}]\nprogressBridge = true\n`);
     daemon = spawn(hunkBin, ['daemon', 'serve'], { cwd, env, stdio: 'ignore' });
     daemonExited = new Promise(resolve => daemon.once('close', resolve));
     let status;
@@ -91,13 +100,14 @@ export async function withTerminal(test) {
       status = cli('daemon', 'status').daemon;
       return status?.pid === daemon.pid;
     }, 'test daemon PID');
-    console.log(`Hunk ${status.appVersion}`);
+    console.log(`Hunk ${status.appVersion} with ${extensionId}`);
     await test({ root, cwd, run, cli, start, bridge, term, screen, sidebar, until });
   } finally {
     if (child && !exited) {
       child.kill();
       await Promise.race([terminalExited, sleep(1000)]);
       if (!exited) child.kill('SIGKILL');
+      await terminalExited;
     }
     if (daemon) {
       daemon.kill();

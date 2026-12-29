@@ -12,9 +12,6 @@ import * as store from "./src/store.ts";
 
 const HIGHLIGHTER_ID = "reviewed";
 
-// modem-dev/hunk#909 added the "dim" line-highlight tone at extension
-// apiVersion 11 (hunkdiff ≥ 0.21). The published type package still types
-// apiVersion as a literal, hence the numeric cast.
 const DIM_TONE_API_VERSION = 11;
 
 export default function (hunk: HunkExtensionAPI) {
@@ -26,9 +23,6 @@ export default function (hunk: HunkExtensionAPI) {
 
   const command = hunk.registerCommand.bind(hunk);
 
-  // The most recent (post-transform) changeset lives in the store — a
-  // command's selection only names the current file, so walking across file
-  // boundaries needs the visible list from the last load event.
   hunk.on("changeset_loaded", ({ changeset }, ctx) => {
     noteReloadControls(ctx.review);
     store.noteFiles(changeset.files);
@@ -41,8 +35,6 @@ export default function (hunk: HunkExtensionAPI) {
     }
   });
   hunk.on("session_reload", (_event, ctx) => noteReloadControls(ctx.review));
-
-  // --- Marking -----------------------------------------------------------
 
   command(
     { id: "toggleHunk", title: "Toggle hunk reviewed", key: "x" },
@@ -93,8 +85,6 @@ export default function (hunk: HunkExtensionAPI) {
     ctx.notify("Cleared all reviewed marks");
   });
 
-  // --- Navigation ----------------------------------------------------------
-
   const goUnreviewed =
     (direction: 1 | -1) => (ctx: ExtensionCommandContext) => {
       const target = findUnreviewedHunk(
@@ -124,18 +114,10 @@ export default function (hunk: HunkExtensionAPI) {
     goUnreviewed(-1),
   );
 
-  // --- Hiding reviewed files -------------------------------------------------
-
-  // No command for the toggle itself: extension menu entries can't show a
-  // live check state, so the Review pane carries a clickable "Hide reviewed
-  // files" checkbox instead (see src/hide.ts). Only the transform remains
-  // here, delegating to the shared hide logic.
   if (hunk.config.progressBridge === true) installReviewBridge(hunk, store);
   hunk.transformChangeset((changeset, ctx) =>
     hideFullyReviewedFiles(changeset, (message) => ctx.notify(message)),
   );
-
-  // --- Presentation ----------------------------------------------------------
 
   hunk.registerPane({
     id: "review",

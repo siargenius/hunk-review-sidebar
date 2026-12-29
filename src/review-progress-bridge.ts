@@ -1,6 +1,6 @@
 import { createHash, randomUUID } from "node:crypto";
 import fs from "node:fs";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import type { ExtensionChangeset, HunkExtensionAPI } from "hunkdiff/extension";
 import { createProgressNotes } from "./progress-notes.ts";
 
@@ -21,10 +21,28 @@ function reviewState(output: string) {
   };
 }
 
-function removeFile(path: string) {
+function removeFile(path: string): boolean {
   try {
     fs.rmSync(path, { force: true });
-  } catch {}
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function replaceFile(output: string, value: object | null) {
+  const temporary = `${output}.${randomUUID()}.tmp`;
+  try {
+    if (value !== null) fs.mkdirSync(dirname(output), { recursive: true, mode: 0o700 });
+    fs.writeFileSync(temporary, JSON.stringify(value), { flag: "wx", mode: 0o600 });
+    fs.renameSync(temporary, output);
+  } catch {
+    removeFile(temporary);
+  }
+}
+
+function invalidate(output: string) {
+  if (!removeFile(output)) replaceFile(output, null);
 }
 
 function restoreMarks(store: Store, files: ExtensionChangeset["files"], marks: ReadonlySet<string>) {
@@ -44,7 +62,7 @@ export function installReviewBridge(hunk: HunkExtensionAPI, store: Store): void 
   const host = process as typeof process & { [slot]?: ReturnType<typeof reviewState> };
   const previous = host[slot];
   previous?.stop();
-  if (previous?.output !== output) removeFile(output);
+  if (previous?.output !== output) invalidate(output);
   const state = previous?.output === output ? previous : reviewState(output);
   host[slot] = state;
   let active = true;
@@ -58,7 +76,7 @@ export function installReviewBridge(hunk: HunkExtensionAPI, store: Store): void 
     if (!active || pending || !loaded || latest !== store.getLatestFiles()) return;
     const history = state.notes.snapshot();
     if (!history) {
-      removeFile(output);
+      invalidate(output);
       return;
     }
     const files = loaded.files.map(file => ({
@@ -81,14 +99,7 @@ export function installReviewBridge(hunk: HunkExtensionAPI, store: Store): void 
       all_reviewed: visible && !hidden && files.length > 0 && files.every(file => file.complete),
       ...history,
     };
-    const temporary = `${output}.${randomUUID()}.tmp`;
-    try {
-      fs.mkdirSync(directory, { recursive: true, mode: 0o700 });
-      fs.writeFileSync(temporary, JSON.stringify(value), { flag: "wx", mode: 0o600 });
-      fs.renameSync(temporary, output);
-    } catch {
-      removeFile(temporary);
-    }
+    replaceFile(output, value);
   }
 
   function update() {
@@ -99,7 +110,7 @@ export function installReviewBridge(hunk: HunkExtensionAPI, store: Store): void 
   const unsubscribe = store.subscribe(() => {
     if (pending || !loaded) return;
     if (latest !== store.getLatestFiles()) {
-      removeFile(output);
+      invalidate(output);
       return;
     }
     state.marks = store.getState().reviewed;
@@ -115,7 +126,7 @@ export function installReviewBridge(hunk: HunkExtensionAPI, store: Store): void 
     active = false;
     clearInterval(timer);
     unsubscribe();
-    removeFile(output);
+    invalidate(output);
   };
 
   function prepare(changeset: ExtensionChangeset, cwd: string) {
@@ -125,7 +136,7 @@ export function installReviewBridge(hunk: HunkExtensionAPI, store: Store): void 
       .update(JSON.stringify(Array.from(changeset.files, file => [file.path, file.patch])))
       .digest("hex");
     if (state.cwd !== cwd || state.title !== changeset.title || state.patch !== patch) {
-      removeFile(output);
+      invalidate(output);
       if (state.identity) state.notes.reset();
       state.identity = randomUUID();
       state.cwd = cwd;
