@@ -78,10 +78,12 @@ npm ci
 npm run typecheck
 npm test
 npm run test:integration
+npm run test:bridge
 ```
 
-The terminal smoke test uses an isolated configuration, temporary repository, and private pseudoterminal.
-It checks initial notes, marking, sidebar toggling, reloads, and live comments.
+Each terminal test uses a temporary home, a test repository, and a private daemon on a loopback port.
+The integration test checks the pane, marks, reloads, and live comments.
+The bridge test compares the saved note IDs and patch with the Hunk CLI.
 Set `HUNK_BIN` when Hunk is installed outside `/opt/homebrew/bin/hunk`.
 Some npm configurations skip dependency install scripts. On macOS, make node-pty's spawn helper executable before running integration tests.
 
@@ -98,12 +100,24 @@ It is disabled by default. To enable it, add this to your Hunk configuration:
 progressBridge = true
 ```
 
-The bridge writes to `~/.cache/hunk/review-progress/<pid>.json` and removes the file on normal shutdown.
-It does not send data over the network.
+When you load the entry file directly, use `[extension.mark-as-reviewed]` in the same configuration.
+
+The bridge writes version 2 to `$HOME/.cache/hunk/review-progress/<pid>.json` with mode `0600`.
+It replaces the file in one operation and retries every 15 seconds.
+It removes the file on normal shutdown. The bridge keeps note text out of the file.
+
+- `patch` is the lowercase SHA-256 digest of the UTF-8 JSON array of `[path, patch]` pairs in file order.
+- `identity` stays the same on reload. A change to the directory, title, or patch starts a new review.
+- `notes` lists one record per saved user note in creation order. Each record has `id`, `thread`, and `startsQuestion`.
+- `thread` is the root note ID. `startsQuestion` is true if the first character of the original text was `?`.
+- `parents` lists direct links by `id` and `parent`. A root has a null parent. Links can include agent notes.
+- `all_reviewed` requires a nonempty file list, visible files, and a complete review of every file.
+
+Drafts, edits, and removals add no records. A clear keeps the creation history.
+A new review clears the creation history and manual marks. The bridge keeps parent links for replies.
+If a parent is missing, the bridge removes the file until it can resolve all thread roots.
 
 ## Credits
 
 Original extension: [Evan Travers's hunk-mark-as-reviewed](https://github.com/evantravers/hunk-mark-as-reviewed).
 The upstream package declares the MIT license. This fork retains that license declaration and upstream Git history.
-
-Use `HUNK_SMOKE_INSTALLED=1 npm run test:integration` to test discovery through the active user configuration.
