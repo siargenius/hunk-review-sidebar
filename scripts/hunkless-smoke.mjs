@@ -28,22 +28,20 @@ await withTerminal(async ({ cwd, run, start, screen, sidebar, until, bridge }) =
   await until(() => bridge()?.all_reviewed === false, 'bridge reports pending changes');
   child.write('x');
   await progress(2);
-  // Each `>` must land on the next hunk-less file, and `x` must mark it.
-  for (const count of [3, 4, 5]) {
+  async function markNextHunklessFile(count) {
     child.write('>');
     await sleep(300);
     child.write('x');
     await progress(count);
   }
+  for (const count of [3, 4, 5]) await markNextHunklessFile(count);
   for (const name of ['blob.bin', 'empty.txt', 'script.sh']) {
     assert.match(sidebar(), new RegExp(`▣ [MAD] ${name.replace('.', '\\.')}`), `${name} shows as complete`);
   }
   await until(() => bridge()?.all_reviewed === true, 'bridge reports all_reviewed after every change is marked');
-  // `X` on the selected hunk-less file still toggles it.
   child.write('X');
-  await progress(4);
+  await until(() => sidebar().includes('4/5 reviewed'), 'X unmarks the selected hunkless file');
   await until(() => bridge()?.all_reviewed === false, 'bridge drops all_reviewed after unmarking');
-  // Move to the text file, then `<` must walk back to the unmarked hunk-less file.
   const textRow = screen().split('\n').findIndex(line => line.slice(0, 34).includes('aaa.txt'));
   child.write(`\x1b[<0;10;${textRow + 1}M`);
   await sleep(100);
@@ -52,7 +50,7 @@ await withTerminal(async ({ cwd, run, start, screen, sidebar, until, bridge }) =
   child.write('<');
   await sleep(300);
   child.write('x');
-  await progress(5);
+  await until(() => sidebar().includes('5/5 reviewed'), '< returns to the unmarked hunkless file');
   await until(() => bridge()?.all_reviewed === true, 'bridge reports all_reviewed again');
   console.log('PASS: binary, empty, and mode-only changes mark with x, visit with < and >, and complete the bridge');
 });

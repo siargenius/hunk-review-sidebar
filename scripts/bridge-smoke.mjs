@@ -110,18 +110,20 @@ export async function withTerminal(test) {
   }
 }
 
-async function checkBridge({ cwd, run, cli, start, bridge, sidebar, until }) {
+async function startReview({ cwd, run, cli, start, bridge, until }, paths) {
   const git = (...args) => run('git', ['-c', 'user.name=Smoke', '-c', 'user.email=smoke@example.invalid', ...args]);
   git('init', '-q');
-  writeFileSync(join(cwd, 'a.txt'), 'before\n');
-  git('add', 'a.txt');
+  for (const path of paths) writeFileSync(join(cwd, path), 'before\n');
+  git('add', ...paths);
   git('commit', '-qm', 'fixture');
-  writeFileSync(join(cwd, 'a.txt'), 'after\n');
+  for (const path of paths) writeFileSync(join(cwd, path), 'after\n');
   const child = start(['diff', '--sidebar', '--agent-notes']);
   await until(() => bridge()?.version === 2, 'version 2 bridge');
-  await sleep(900);
-  const session = cli('session', 'list').sessions.find(s => s.pid === child.pid);
-  assert.ok(session);
+  let session;
+  await until(() => {
+    session = cli('session', 'list').sessions.find(s => s.pid === child.pid);
+    return session;
+  }, 'terminal session registered');
   const id = session.sessionId;
   const review = cli('session', 'review', id, '--include-patch').review;
   const patch = createHash('sha256').update(JSON.stringify(review.files.map(f => [f.path, f.patch]))).digest('hex');
@@ -139,6 +141,12 @@ async function checkBridge({ cwd, run, cli, start, bridge, sidebar, until }) {
     await send('\x13');
     await until(() => bridge()?.notes.length === count, 'saved user note');
   }
+  return { child, id, patch, initial, send, save };
+}
+
+async function checkBridge(terminal) {
+  const { cli, bridge, sidebar, until } = terminal;
+  const { id, patch, initial, send, save } = await startReview(terminal, ['a.txt']);
   const userNotes = () => cli('session', 'comment', 'list', id, '--type', 'user').comments;
   await save('c', '?test', 1);
   const question = userNotes()[0].noteId;
@@ -180,4 +188,40 @@ async function checkBridge({ cwd, run, cli, start, bridge, sidebar, until }) {
   console.log('PASS: user saves, direct agent parent, thread roots, patch, reload, clear, mark and quit');
 }
 
-if (import.meta.main) await withTerminal(checkBridge);
+async function checkFiltering(terminal) {
+  const { cwd, bridge, sidebar, until } = terminal;
+  const { child, initial, send, save } = await startReview(terminal, ['a.txt', 'b.txt']);
+  await save('c', '?test', 1);
+  await send('x');
+  await until(() => bridge()?.files[0].complete, 'mark first file');
+  const history = bridge().notes;
+  async function toggleHiding(hidden) {
+    child.write('\x1b[<0;5;3M');
+    await sleep(100);
+    child.write('\x1b[<0;5;3m');
+    await until(() => bridge()?.hidden === hidden && sidebar().includes('a.txt') !== hidden,
+      hidden ? 'hide reviewed file' : 'show reviewed file');
+    assert.equal(bridge().identity, initial.identity);
+    assert.equal(bridge().patch, initial.patch);
+    assert.deepEqual(bridge().notes, history);
+    assert.equal(bridge().all_reviewed, false);
+  }
+  await toggleHiding(true);
+  await toggleHiding(false);
+  assert.equal(bridge().files[0].complete, true);
+  await toggleHiding(true);
+  writeFileSync(join(cwd, 'a.txt'), 'different\n');
+  await send('r');
+  await until(() => sidebar().includes('a.txt') && bridge()?.identity !== initial.identity,
+    'changed hidden file becomes visible');
+  assert.notEqual(bridge().patch, initial.patch);
+  assert.deepEqual(bridge().notes, []);
+  assert.equal(bridge().files[0].complete, false);
+  assert.equal(bridge().all_reviewed, false);
+  console.log('PASS: hide, show, and change a hidden file');
+}
+
+if (import.meta.main) {
+  await withTerminal(checkBridge);
+  await withTerminal(checkFiltering);
+}

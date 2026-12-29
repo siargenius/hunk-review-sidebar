@@ -130,6 +130,7 @@ export default function (hunk: HunkExtensionAPI) {
   // live check state, so the Review pane carries a clickable "Hide reviewed
   // files" checkbox instead (see src/hide.ts). Only the transform remains
   // here, delegating to the shared hide logic.
+  if (hunk.config.progressBridge === true) installReviewBridge(hunk, store);
   hunk.transformChangeset((changeset, ctx) =>
     hideFullyReviewedFiles(changeset, (message) => ctx.notify(message)),
   );
@@ -152,6 +153,4 @@ export default function (hunk: HunkExtensionAPI) {
       return reviewedHunkMarks(file, reviewed, tone);
     },
   });
-  if (hunk.config.progressBridge === true) installReviewBridge(hunk, store);
-
 }

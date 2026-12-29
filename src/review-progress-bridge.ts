@@ -21,6 +21,12 @@ function reviewState(output: string) {
   };
 }
 
+function removeFile(path: string) {
+  try {
+    fs.rmSync(path, { force: true });
+  } catch {}
+}
+
 function restoreMarks(store: Store, files: ExtensionChangeset["files"], marks: ReadonlySet<string>) {
   store.resetReviewed();
   for (const file of files) {
@@ -38,19 +44,21 @@ export function installReviewBridge(hunk: HunkExtensionAPI, store: Store): void 
   const host = process as typeof process & { [slot]?: ReturnType<typeof reviewState> };
   const previous = host[slot];
   previous?.stop();
-  if (previous?.output !== output) fs.rmSync(output, { force: true });
+  if (previous?.output !== output) removeFile(output);
   const state = previous?.output === output ? previous : reviewState(output);
   host[slot] = state;
   let active = true;
   let loaded: ExtensionChangeset | undefined;
   let visible = false;
+  let fullFileCount = 0;
+  let pending = false;
   let latest = store.getLatestFiles();
 
   function publish() {
-    if (!active || !loaded || latest !== store.getLatestFiles()) return;
+    if (!active || pending || !loaded || latest !== store.getLatestFiles()) return;
     const history = state.notes.snapshot();
     if (!history) {
-      fs.rmSync(output, { force: true });
+      removeFile(output);
       return;
     }
     const files = loaded.files.map(file => ({
@@ -79,7 +87,7 @@ export function installReviewBridge(hunk: HunkExtensionAPI, store: Store): void 
       fs.writeFileSync(temporary, JSON.stringify(value), { flag: "wx", mode: 0o600 });
       fs.renameSync(temporary, output);
     } catch {
-      fs.rmSync(temporary, { force: true });
+      removeFile(temporary);
     }
   }
 
@@ -89,46 +97,62 @@ export function installReviewBridge(hunk: HunkExtensionAPI, store: Store): void 
   }
 
   const unsubscribe = store.subscribe(() => {
-    if (!loaded) return;
+    if (pending || !loaded) return;
     if (latest !== store.getLatestFiles()) {
-      fs.rmSync(output, { force: true });
+      removeFile(output);
       return;
     }
     state.marks = store.getState().reviewed;
     update();
   });
-  const timer = setInterval(publish, 15000);
+  const timer = setInterval(() => {
+    try {
+      publish();
+    } catch {}
+  }, 15000);
   state.stop = () => {
     if (!active) return;
     active = false;
     clearInterval(timer);
     unsubscribe();
-    fs.rmSync(output, { force: true });
+    removeFile(output);
   };
 
-  hunk.on("changeset_loaded", ({ changeset }, ctx) => {
-    if (!active) return;
+  function prepare(changeset: ExtensionChangeset, cwd: string) {
+    pending = true;
+    fullFileCount = changeset.files.length;
     const patch = createHash("sha256")
       .update(JSON.stringify(Array.from(changeset.files, file => [file.path, file.patch])))
       .digest("hex");
-    const same = state.cwd === ctx.cwd && state.title === changeset.title && state.patch === patch;
-    const replacing = !loaded;
-    loaded = undefined;
-    if (!same) {
-      fs.rmSync(output, { force: true });
+    if (state.cwd !== cwd || state.title !== changeset.title || state.patch !== patch) {
+      removeFile(output);
       if (state.identity) state.notes.reset();
       state.identity = randomUUID();
-      state.cwd = ctx.cwd;
+      state.cwd = cwd;
       state.title = changeset.title;
       state.patch = patch;
       store.resetReviewed();
-    } else if (replacing && state.marks !== store.getState().reviewed) {
+      state.marks = store.getState().reviewed;
+      store.noteFiles(changeset.files);
+    }
+  }
+
+  hunk.transformChangeset((changeset, ctx) => {
+    if (active) prepare(changeset, ctx.cwd);
+    return changeset;
+  });
+
+  hunk.on("changeset_loaded", ({ changeset }, ctx) => {
+    if (!active) return;
+    if (!pending) prepare(changeset, ctx.cwd);
+    if (!loaded && state.marks !== store.getState().reviewed) {
       restoreMarks(store, changeset.files, state.marks);
     }
     state.marks = store.getState().reviewed;
     latest = store.getLatestFiles();
-    visible = !store.getState().hideReviewedFiles;
+    visible = !store.getState().hideReviewedFiles && changeset.files.length === fullFileCount;
     loaded = changeset;
+    pending = false;
     update();
   });
 

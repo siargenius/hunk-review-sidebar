@@ -7,10 +7,13 @@ import { join } from "node:path";
 import { test } from "node:test";
 import type { TestContext } from "node:test";
 import type {
+  ExtensionChangeset,
+  ExtensionContext,
   ExtensionDiffFile,
   ExtensionReviewNote,
   HunkExtensionAPI,
 } from "hunkdiff/extension";
+import { hideFullyReviewedFiles } from "../src/hide.ts";
 import { installReviewBridge } from "../src/review-progress-bridge.ts";
 import * as store from "../src/store.ts";
 
@@ -43,16 +46,23 @@ function setup(t: TestContext) {
     fs.rmSync(home, { recursive: true, force: true });
   });
   function register(current = store) {
-    const bus = new EventEmitter();
+    const transforms: ((changeset: ExtensionChangeset, ctx: ExtensionContext) => ExtensionChangeset)[] = [];
+    const bus = Object.assign(new EventEmitter(), {
+      transformChangeset: (transform: typeof transforms[number]) => transforms.push(transform),
+    });
     buses.push(bus);
     bus.on("changeset_loaded", ({ changeset }) => {
       current.noteFiles(changeset.files);
       current.reconcile(changeset.files);
     });
     installReviewBridge(bus as unknown as HunkExtensionAPI, current);
+    bus.transformChangeset((changeset, ctx) => hideFullyReviewedFiles(changeset, ctx.notify));
     return {
       load(files = [file()], cwd = home, title = "Diff") {
-        bus.emit("changeset_loaded", { changeset: { title, files } }, { cwd });
+        const ctx = { cwd, notify: () => {} };
+        let changeset: ExtensionChangeset = { id: "diff", sourceLabel: "test", title, files };
+        for (const transform of transforms) changeset = transform(changeset, ctx);
+        bus.emit("changeset_loaded", { changeset }, ctx);
       },
       save: (note: ExtensionReviewNote) => bus.emit("note_created", { note }),
       change: (note: ExtensionReviewNote, kind = "created") =>
@@ -143,6 +153,55 @@ test("same patch keeps history and changed patch clears it", (t) => {
   const fourth = read();
   bus.load([file()], join(home, "other"), "New title");
   assert.notEqual(read().identity, fourth.identity);
+});
+
+test("hiding and showing reviewed files keeps the full patch and history", (t) => {
+  const { register, read } = setup(t);
+  const bus = register();
+  const files = [file(), { ...file(), path: "b.txt" }];
+  bus.load(files);
+  bus.save(note("q", "?why"));
+  store.toggleFile(files[0]);
+  const first = read();
+
+  store.setHideReviewedFiles(true);
+  bus.load(files);
+  assert.deepEqual(store.getLatestFiles(), [files[1]]);
+  assert.equal(read().identity, first.identity);
+  assert.equal(read().patch, first.patch);
+  assert.deepEqual(read().notes, first.notes);
+  assert.equal(store.isFileFullyReviewed(files[0]), true);
+  store.toggleFile(files[1]);
+  assert.equal(read().all_reviewed, false);
+
+  store.setHideReviewedFiles(false);
+  assert.equal(read().all_reviewed, false);
+  bus.load(files);
+  assert.equal(read().identity, first.identity);
+  assert.deepEqual(read().notes, first.notes);
+  assert.equal(read().all_reviewed, true);
+});
+
+test("a changed hidden file loses its mark before filtering", (t) => {
+  const { register, read } = setup(t);
+  const bus = register();
+  const files = [file(), { ...file(), path: "b.txt" }];
+  bus.load(files);
+  bus.save(note("q", "?why"));
+  store.toggleFile(files[0]);
+  const first = read();
+  store.setHideReviewedFiles(true);
+  bus.load(files);
+  assert.deepEqual(store.getLatestFiles(), [files[1]]);
+
+  const changed = [file("after\n"), files[1]];
+  bus.load(changed);
+  assert.deepEqual(store.getLatestFiles(), changed);
+  assert.notEqual(read().identity, first.identity);
+  assert.notEqual(read().patch, first.patch);
+  assert.deepEqual(read().notes, []);
+  assert.equal(store.getState().reviewed.size, 0);
+  assert.equal(read().all_reviewed, false);
 });
 
 test("reconciliation cannot publish the previous diff", (t) => {
@@ -240,6 +299,23 @@ test("only the current visible diff can finish", (t) => {
   assert.equal(read().all_reviewed, false);
   bus.load([rename]);
   assert.equal(read().all_reviewed, true);
+});
+
+test("a failed cleanup cannot stop the timer", (t) => {
+  t.mock.timers.enable({ apis: ["setInterval"] });
+  const { register, read, output } = setup(t);
+  const bus = register();
+  bus.load();
+  const previous = fs.readFileSync(output);
+  const fail = t.mock.method(fs, "writeFileSync", () => { throw new Error("blocked"); });
+  const cleanup = t.mock.method(fs, "rmSync", () => { throw new Error("blocked"); });
+  t.mock.timers.tick(15000);
+  assert.deepEqual(fs.readFileSync(output), previous);
+  cleanup.mock.restore();
+  bus.save(note("q", "?why"));
+  fail.mock.restore();
+  t.mock.timers.tick(15000);
+  assert.deepEqual(read().notes, [{ id: "q", thread: "q", startsQuestion: true }]);
 });
 
 test("publish is atomic", (t) => {
