@@ -1,6 +1,6 @@
 {
   "name": "hunk-review-sidebar",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "description": "Combined Hunk file, change, note, and review-progress pane",
   "license": "MIT",
   "type": "module",
@@ -13,6 +13,7 @@
   "scripts": {
     "typecheck": "tsc --noEmit",
     "test": "node --test \"test/*.test.ts\"",
+    "test:bridge": "node scripts/bridge-smoke.mjs",
     "test:integration": "node scripts/smoke.mjs",
     "test:rename": "node scripts/rename-smoke.mjs",
     "test:hunkless": "node scripts/hunkless-smoke.mjs"
